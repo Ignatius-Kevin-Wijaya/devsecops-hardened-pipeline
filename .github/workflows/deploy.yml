@@ -48,7 +48,7 @@ jobs:
       VAULT_AUDIENCE: https://github.com/Ignatius-Kevin-Wijaya
 
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -124,7 +124,7 @@ jobs:
           echo "Root token revoked; from here on the only way in is the OIDC login."
 
       - name: Log in to Vault with the job's OIDC token
-        uses: hashicorp/vault-action@4c06c5ccf5c0761b6029f56cfb1dcf5565918a3b # v3.4.0
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
         with:
           url: http://127.0.0.1:8200
           method: jwt

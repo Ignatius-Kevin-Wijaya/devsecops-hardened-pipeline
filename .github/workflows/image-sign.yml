@@ -66,7 +66,7 @@ jobs:
           exit 1
 
       - name: Check out shared scripts
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.policy-ref == '' && github.repository || inputs.policy-repository }}
           ref: ${{ inputs.policy-ref }}
@@ -115,13 +115,16 @@ jobs:
             --type cyclonedx \
             "$IMAGE_REF"
 
-      - name: Verify image signature
+      - name: Verify image signature and SBOM attestation
         env:
           IDENTITY_REGEXP: ${{ inputs.certificate-identity-regexp }}
         run: |
-          cosign verify \
-            --certificate-identity-regexp "$IDENTITY_REGEXP" \
-            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
-            "$IMAGE_REF" > /dev/null
+          verify_flags=(
+            --certificate-identity-regexp "$IDENTITY_REGEXP"
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY"
+          )
+          cosign verify "${verify_flags[@]}" "$IMAGE_REF" > /dev/null
           echo "Signature verified: signed by $IDENTITY_REGEXP for $GITHUB_REPOSITORY"
+          cosign verify-attestation --type cyclonedx "${verify_flags[@]}" "$IMAGE_REF" > /dev/null
+          echo "CycloneDX SBOM attestation verified"

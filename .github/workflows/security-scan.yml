@@ -70,7 +70,7 @@ jobs:
       security-events: write
 
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -82,20 +82,24 @@ jobs:
           exit 1
 
       - name: Check out shared policies
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.policy-ref == '' && github.repository || inputs.policy-repository }}
           ref: ${{ inputs.policy-ref }}
           path: .devsecops-policy
-          sparse-checkout: policies/semgrep
+          sparse-checkout: /.gitleaks.toml
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Install Gitleaks
         run: |
           GITLEAKS_VERSION="8.18.4"
-          curl -sSL \
+          GITLEAKS_SHA256="ba6dbb656933921c775ee5a2d1c13a91046e7952e9d919f9bac4cec61d628e7d"
+          curl -sSfL --retry 3 \
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | tar -xz -C /usr/local/bin gitleaks
+            -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check --quiet -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C /usr/local/bin gitleaks
           gitleaks version
 
       - name: Run Gitleaks — full history scan
@@ -131,7 +135,7 @@ jobs:
       SOURCE_PATH: ${{ inputs.source-path }}
 
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -142,7 +146,7 @@ jobs:
           exit 1
 
       - name: Check out shared policies
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.policy-ref == '' && github.repository || inputs.policy-repository }}
           ref: ${{ inputs.policy-ref }}
@@ -152,6 +156,17 @@ jobs:
 
       - name: Install Semgrep
         run: pip install semgrep==1.67.0
+
+      - name: Test custom Semgrep rules against fixtures
+        if: github.repository == inputs.policy-repository && inputs.policy-ref == ''
+        run: |
+          semgrep scan --test \
+            --config .devsecops-policy/policies/semgrep/command-injection.yml \
+            tests/semgrep/vulnerable_app.py
+          semgrep scan \
+            --config .devsecops-policy/policies/semgrep/command-injection.yml \
+            --error \
+            tests/semgrep/safe_app.py
 
       - name: Run Semgrep — blocking rules (secrets)
         run: |
@@ -207,9 +222,10 @@ jobs:
       SCAN_IMAGE: ${{ inputs.registry }}/${{ inputs.image-name }}:${{ github.sha }}
       DOCKERFILE: ${{ inputs.dockerfile }}
       BUILD_CONTEXT: ${{ inputs.build-context }}
+      TRIVYIGNORE: ${{ inputs.trivyignore }}
 
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -220,12 +236,14 @@ jobs:
       - name: Install Trivy
         run: |
           TRIVY_VERSION="0.69.3"
+          TRIVY_SHA256="1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75"
           mkdir -p "$HOME/.local/bin"
-          curl -sfL \
+          curl -sSfL --retry 3 \
             "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-            -o trivy.tar.gz
-          tar -xzf trivy.tar.gz trivy
-          install -m 0755 trivy "$HOME/.local/bin/trivy"
+            -o "$RUNNER_TEMP/trivy.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check --quiet -
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+          install -m 0755 "$RUNNER_TEMP/trivy" "$HOME/.local/bin/trivy"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/trivy" --version
 
@@ -237,6 +255,7 @@ jobs:
             --skip-version-check \
             --ignore-unfixed \
             --severity CRITICAL \
+            --ignorefile "$TRIVYIGNORE" \
             "$SCAN_IMAGE" || true
 
       - name: Trivy image scan — CRITICAL with fix available (blocking)
@@ -247,6 +266,8 @@ jobs:
             --skip-version-check \
             --ignore-unfixed \
             --severity CRITICAL \
+            --ignorefile "$TRIVYIGNORE" \
+            --exit-code 1 \
             --format sarif \
             --output trivy-critical.sarif \
             "$SCAN_IMAGE"
@@ -267,6 +288,7 @@ jobs:
             --skip-version-check \
             --ignore-unfixed \
             --severity HIGH,MEDIUM \
+            --ignorefile "$TRIVYIGNORE" \
             --format sarif \
             --output trivy-advisory.sarif \
             "$SCAN_IMAGE" || true
@@ -301,19 +323,21 @@ jobs:
       TRIVYIGNORE: ${{ inputs.trivyignore }}
 
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install Trivy
         run: |
           TRIVY_VERSION="0.69.3"
+          TRIVY_SHA256="1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75"
           mkdir -p "$HOME/.local/bin"
-          curl -sfL \
+          curl -sSfL --retry 3 \
             "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-            -o trivy.tar.gz
-          tar -xzf trivy.tar.gz trivy
-          install -m 0755 trivy "$HOME/.local/bin/trivy"
+            -o "$RUNNER_TEMP/trivy.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check --quiet -
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+          install -m 0755 "$RUNNER_TEMP/trivy" "$HOME/.local/bin/trivy"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/trivy" --version
 
@@ -326,13 +350,14 @@ jobs:
             --ignorefile "$TRIVYIGNORE" \
             "$K8S_PATH" || true
 
-      - name: Trivy IaC scan — Kubernetes manifests
+      - name: Trivy IaC scan — Kubernetes manifests (blocking)
         run: |
           set +e
           trivy config \
             --skip-version-check \
             --severity CRITICAL,HIGH \
             --ignorefile "$TRIVYIGNORE" \
+            --exit-code 1 \
             --format sarif \
             --output trivy-iac-k8s.sarif \
             "$K8S_PATH"
