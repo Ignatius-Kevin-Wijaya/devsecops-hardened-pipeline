@@ -32,6 +32,7 @@
 ## Residual Risk
 
 - The deploy target is a throwaway kind cluster inside the release job (ADR-006). No long-lived environment exists, and no cluster credentials are stored in this repository.
+- kind's default `kindnet` CNI accepts `k8s/networkpolicy.yml` at the API server without enforcing packet-level `NetworkPolicy` rules; live network isolation requires a policy-enforcing CNI (such as Cilium or Calico).
 - The release job's Vault is a dev-mode server inside the job (ADR-003). It proves the OIDC login, role binding and policy, not the operation of a real Vault.
 - Gatekeeper enforces manifest-time policy but signature verification still happens in CI before deploy rather than inside the cluster.
 - GitHub-hosted runners and third-party actions remain part of the trust boundary even with pinned SHAs and minimal permissions.
