@@ -81,6 +81,6 @@ spec:
 
         violation[{"msg": msg}] {
           container := containers[_]
-          not contains(container.image, "@sha256:")
+          not regex.match("@sha256:[a-f0-9]{64}$", container.image)
           msg := sprintf("container %q image %q must be pinned by digest", [container.name, container.image])
         }
