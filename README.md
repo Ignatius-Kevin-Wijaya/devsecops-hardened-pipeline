@@ -74,6 +74,7 @@ flowchart TD
 | --- | --- |
 | Trusted registry, pinned by digest | admitted |
 | Trusted registry, tag only | denied: must be pinned by digest |
+| Trusted registry, malformed digest | denied: must be pinned by digest |
 | Foreign registry, pinned by digest | denied: must come from an approved registry prefix |
 | `runAsNonRoot` removed | denied by `require-runasnonroot` |
 | Resource limits removed | denied by `require-resource-limits` |

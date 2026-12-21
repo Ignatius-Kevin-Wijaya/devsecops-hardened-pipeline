@@ -21,6 +21,7 @@ if [[ "$TRUSTED_IMAGE" != *@sha256:* ]]; then
 fi
 DIGEST="${TRUSTED_IMAGE##*@}"
 TAG_ONLY_IMAGE="${TRUSTED_IMAGE%@*}:v0.0.0" # same repository, referenced by tag
+MALFORMED_DIGEST_IMAGE="${TRUSTED_IMAGE%@*}@sha256:not-a-valid-digest" # wrong digest format
 FOREIGN_IMAGE="docker.io/library/nginx@${DIGEST}" # pinned, but not from the trusted registry
 CONTAINER_PATH="/spec/template/spec/containers/0"
 
@@ -83,6 +84,8 @@ expect_admitted "Trusted registry, pinned by digest" \
   "$(with_image "$TRUSTED_IMAGE")"
 expect_denied "Trusted registry, tag only" "must be pinned by digest" \
   "$(with_image "$TAG_ONLY_IMAGE")"
+expect_denied "Trusted registry, malformed digest" "must be pinned by digest" \
+  "$(with_image "$MALFORMED_DIGEST_IMAGE")"
 expect_denied "Foreign registry, pinned by digest" "must come from an approved registry prefix" \
   "$(with_image "$FOREIGN_IMAGE")"
 expect_denied "runAsNonRoot removed" "[require-runasnonroot]" \
