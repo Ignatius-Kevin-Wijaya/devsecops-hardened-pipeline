@@ -6,8 +6,12 @@ name: Image Sign and Attest
 # Keyless certificates name the workflow that signed: this file in this
 # repository (job_workflow_ref), not the caller. Any public repository can call
 # this workflow, so a verifier must check both:
-#   - the signer identity:  this file (certificate-identity-regexp), and
+#   - the signer identity:  this file at a v* tag (certificate-identity-regexp), and
 #   - the caller:           --certificate-github-workflow-repository <caller repo>
+#
+# The certificate identity ends in the ref this file was called at. The default
+# accepts only version tags, so a signature made from a branch is rejected.
+# Callers in other repositories must pin this workflow to a v* tag.
 
 on:
   workflow_call:
@@ -23,7 +27,7 @@ on:
       certificate-identity-regexp:
         description: "Signer identity the verify step accepts"
         required: false
-        default: '^https://github\.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/\.github/workflows/image-sign\.yml@'
+        default: '^https://github\.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/\.github/workflows/image-sign\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
         type: string
       policy-repository:
         description: "Repository holding scripts/query-sbom.py"
