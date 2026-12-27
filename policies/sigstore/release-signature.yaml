@@ -1,0 +1,32 @@
+# Admission rule for Sigstore policy-controller (ADR-007).
+#
+# In a namespace labelled policy.sigstore.dev/include=true, an image under
+# ghcr.io/ignatius-kevin-wijaya/ is admitted only if this repository's
+# image-sign.yml, called at a v* tag, signed a claim about that exact digest.
+# Images that match no policy are denied.
+#
+# Why an attestation and not the image signature: cosign v3 stores both as
+# Sigstore bundles, and policy-controller 0.15.1 can verify bundled attestations
+# but not yet bundled image signatures. An attestation is a signature over the
+# image digest too, so the guarantee is the same.
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata:
+  name: require-release-signature
+spec:
+  mode: enforce
+  images:
+    - glob: "ghcr.io/ignatius-kevin-wijaya/**"
+  authorities:
+    - name: release-workflow
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subjectRegExp: '^https://github\.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/\.github/workflows/image-sign\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+      ctlog:
+        url: https://rekor.sigstore.dev
+      signatureFormat: bundle
+      attestations:
+        - name: sbom
+          predicateType: https://cyclonedx.org/bom
