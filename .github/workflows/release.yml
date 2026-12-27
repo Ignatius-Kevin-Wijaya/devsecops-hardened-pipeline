@@ -1,10 +1,13 @@
 name: Release
 
 # Runs on a v* tag:
-#   scan -> build and push -> Trivy digest scan -> SBOM, sign, attest
+#   scan -> build and push by digest (no tag) -> Trivy digest scan
+#        -> SBOM, sign, attest
 #        -> deploy to kind (verify, Vault, admission tests, smoke test)
+#        -> tag the image (vX.Y.Z, plus latest for a stable version)
 #        -> GitHub release with the SBOM attached
-# The GitHub release is created only when every earlier stage is green.
+# The image gets a tag, and the GitHub release is created, only when every
+# earlier stage is green.
 
 on:
   push:
@@ -37,11 +40,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Extract Docker metadata
+      - name: Extract Docker metadata (labels only; tags come last, in promote)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/ignatius-kevin-wijaya/devsecops-demo
+
+      # push-by-digest needs a BuildKit builder, not the default docker driver.
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
         uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
@@ -50,13 +57,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push image
+      # No tag yet: nobody can pull this image by name until every gate passes.
+      - name: Build and push image by digest
         id: push
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
         with:
           context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=ghcr.io/ignatius-kevin-wijaya/devsecops-demo,push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
 
       - name: Export digest image ref
@@ -130,12 +137,56 @@ jobs:
       packages: read
       id-token: write
 
-  publish-release:
+  # Runs only after scan, signing and deploy succeeded. Adding a tag does not
+  # change the digest, so the signature and attestation stay valid.
+  promote:
     runs-on: ubuntu-latest
     needs:
       - build-push
       - sign
       - deploy
+    permissions:
+      packages: write
+
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the verified digest
+        env:
+          IMAGE_REF: ${{ needs.build-push.outputs.image-ref }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          image="${IMAGE_REF%@*}"
+          digest="${IMAGE_REF#*@}"
+
+          # A pre-release (v1.2.3-rc.1) never moves latest.
+          names=("$TAG")
+          if [[ "$TAG" != *-* ]]; then names+=(latest); fi
+
+          args=()
+          for name in "${names[@]}"; do args+=(--tag "$image:$name"); done
+          docker buildx imagetools create "${args[@]}" "$IMAGE_REF"
+
+          for name in "${names[@]}"; do
+            got=$(docker buildx imagetools inspect "$image:$name" --format '{{json .Manifest}}' | jq -r .digest)
+            if [[ "$got" != "$digest" ]]; then
+              echo "::error::$name points to $got, expected $digest"
+              exit 1
+            fi
+            echo "$name -> $got"
+          done
+
+  publish-release:
+    runs-on: ubuntu-latest
+    needs:
+      - build-push
+      - sign
+      - promote
     permissions:
       contents: write
 
@@ -157,7 +208,7 @@ jobs:
           test -n "$sbom_file"
           cp "$sbom_file" "sbom-${TAG}.cyclonedx.json"
 
-          identity='^https://github\.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/\.github/workflows/image-sign\.yml@'
+          identity='^https://github\.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/\.github/workflows/image-sign\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
           cat > notes.md <<EOF
           Signed image, SBOM attested, deployed to kind behind Gatekeeper by [this release run](${RUN_URL}):
 
