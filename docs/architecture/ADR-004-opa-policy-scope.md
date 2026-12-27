@@ -7,6 +7,10 @@ security checks. Gatekeeper is strong at evaluating Kubernetes object structure
 at admission time, but it does not natively perform Cosign signature validation
 for container images without extra components or external data providers.
 
+**Update:** Signatures are now verified in the cluster too, by Sigstore
+policy-controller. See [ADR-007](ADR-007-signature-verification-at-admission.md).
+Gatekeeper's three guardrails below are unchanged.
+
 **Decision:** Use Gatekeeper for three cluster-side guardrails:
 
 1. Require `runAsNonRoot: true`
