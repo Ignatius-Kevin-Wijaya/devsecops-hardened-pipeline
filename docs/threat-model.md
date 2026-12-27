@@ -25,6 +25,10 @@
 | Vulnerable packages and insecure manifests | Trivy image and IaC scanning | Cannot guarantee the scanned tag is what runs unless deployment is pinned by digest |
 | Unknown component inventory | Syft CycloneDX SBOM | Does not itself block deployment |
 | Image tampering after push | Cosign keyless signing and verify-before-deploy | Does not protect unsigned images if verification is skipped |
+| A signature made from an unreviewed branch | The verifier accepts the signer identity only at a `v*` tag | Does not stop someone who is allowed to create `v*` tags |
+| A release started, moved or replaced without permission | Tag ruleset: only admins create `v*` tags, nobody moves or deletes them | A repository admin can turn the ruleset off |
+| A branch job using the release identity | The `kind-ci` environment accepts `v*` tags only | Does not restrict jobs that need no environment |
+| An image published before it passed the checks | Push by digest; tags are added after scan, signing and deploy | The untagged digest is still pullable by someone who knows it |
 | Another repository calling the public signing workflow | Verifiers pin both the signer (`image-sign.yml` in this repository) and the caller (`--certificate-github-workflow-repository`) | Any verifier that checks the signer identity alone accepts images built by any caller |
 | Static CI secret sprawl | Vault JWT auth with short-lived credentials | Still depends on Vault availability and correct auth role binding |
 | Insecure runtime manifests | Gatekeeper admission policies | Does not replace upstream CI checks or cryptographic signature verification |
