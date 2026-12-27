@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Create kind with Gatekeeper enforcing this repository's policies
+      - name: Create kind with Gatekeeper and the signature policy
         run: bash scripts/ci/kind-up.sh
 
       - name: Admission tests (server-side dry run)
@@ -53,6 +53,17 @@ jobs:
           placeholder_digest="sha256:$(printf '0%.0s' $(seq 64))"
           bash scripts/ci/admission-tests.sh "ghcr.io/ignatius-kevin-wijaya/devsecops-demo@${placeholder_digest}"
 
+      # Signatures cannot be faked, so these use real images. This is v0.2.0.
+      - name: Signature admission tests
+        run: bash scripts/ci/signature-tests.sh "$SIGNED_RELEASE"
+        env:
+          SIGNED_RELEASE: ghcr.io/ignatius-kevin-wijaya/devsecops-demo@sha256:c85be15b4389f432cfbaf17d2e60923dc7a7cf6a6f448b45bc7d4724e8f802ff
+
+      - name: Fail-closed tests (a stopped webhook must block)
+        run: bash scripts/ci/failclosed-tests.sh "$SIGNED_RELEASE"
+        env:
+          SIGNED_RELEASE: ghcr.io/ignatius-kevin-wijaya/devsecops-demo@sha256:c85be15b4389f432cfbaf17d2e60923dc7a7cf6a6f448b45bc7d4724e8f802ff
+
       - name: Diagnostics on failure
         if: failure()
         run: |
@@ -60,4 +71,6 @@ jobs:
           kubectl get pods -A -o wide || true
           kubectl get constrainttemplates -o yaml || true
           kubectl get constraints -o yaml || true
+          kubectl get clusterimagepolicies -o yaml || true
           kubectl -n gatekeeper-system logs deployment/gatekeeper-controller-manager --tail=100 || true
+          kubectl -n cosign-system logs deployment/policy-controller-webhook --tail=100 || true

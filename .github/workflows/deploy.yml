@@ -4,7 +4,7 @@ name: Deploy
 # kind cluster created inside this job (ADR-006):
 #   1. verify the Cosign signature and SBOM attestation
 #   2. log in to an in-job Vault with the job's GitHub OIDC token (ADR-003)
-#   3. create kind with Gatekeeper enforcing this repository's policies (ADR-004)
+#   3. create kind with Gatekeeper (ADR-004) and the signature policy (ADR-007)
 #   4. run the admission tests, then apply the real manifest and smoke-test it
 
 on:
@@ -165,7 +165,7 @@ jobs:
 
       # ---- 3. Cluster with admission control ------------------------------
 
-      - name: Create kind with Gatekeeper enforcing this repository's policies
+      - name: Create kind with Gatekeeper and the signature policy
         run: bash scripts/ci/kind-up.sh
 
       - name: Render the Deployment with the pinned digest
@@ -177,6 +177,11 @@ jobs:
         env:
           MANIFEST: rendered-deployment.yml
         run: bash scripts/ci/admission-tests.sh "$IMAGE_REF"
+
+      - name: Signature tests (this release is admitted, unsigned images are not)
+        env:
+          MANIFEST: rendered-deployment.yml
+        run: bash scripts/ci/signature-tests.sh "$IMAGE_REF"
 
       # ---- 4. Deploy and smoke test ---------------------------------------
 
@@ -216,5 +221,6 @@ jobs:
           kubectl -n "$APP_NAMESPACE" get events --sort-by=.lastTimestamp || true
           kubectl get constrainttemplates -o yaml || true
           kubectl -n gatekeeper-system logs deployment/gatekeeper-controller-manager --tail=100 || true
+          kubectl -n cosign-system logs deployment/policy-controller-webhook --tail=100 || true
           # The dev server's banner prints its root token and unseal key; leave them out.
           [ -f "$RUNNER_TEMP/vault.log" ] && grep -v -i -E 'root token|unseal key' "$RUNNER_TEMP/vault.log" | tail -50 || true
