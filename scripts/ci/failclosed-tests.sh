@@ -43,7 +43,7 @@ expect_denied "Gatekeeper down" 'failed calling webhook "validation.gatekeeper.s
 start gatekeeper-system gatekeeper-controller-manager
 
 stop cosign-system policy-controller-webhook app.kubernetes.io/name=policy-controller
-expect_denied "policy-controller down" "failed calling webhook" \
+expect_denied "policy-controller down" 'failed calling webhook "policy.sigstore.dev"' \
   "$SIGNED_NAMESPACE" "$manifest"
 start cosign-system policy-controller-webhook
 
