@@ -137,7 +137,11 @@ install_policy_controller() {
 apply_signature_policy() {
   log "Requiring release signatures in namespace ${APP_NAMESPACE}"
   kubectl label namespace "$APP_NAMESPACE" policy.sigstore.dev/include=true --overwrite
-  kubectl apply -f "$SIGNATURE_POLICY_DIR/"
+  # The policy goes through policy-controller's own webhook. Its pod can be Ready
+  # before the Service accepts connections, so retry until the call gets through.
+  if ! wait_for "policy-controller to accept the policy" 120 kubectl apply -f "$SIGNATURE_POLICY_DIR/"; then
+    kubectl apply -f "$SIGNATURE_POLICY_DIR/" # once more, to show the error
+  fi
 }
 
 # A Deployment that breaks all three policies at once.
