@@ -26,7 +26,7 @@
 | Stage | What happens |
 | --- | --- |
 | **Scan** | Gitleaks, Semgrep and Trivy check every push and pull request. |
-| **Build** | The image is pushed to GHCR and scanned again by its digest. |
+| **Build** | The image is pushed to GHCR by digest, with no tag, and scanned again. It is tagged only after every check passes. |
 | **Prove** | Syft writes a CycloneDX SBOM. Cosign signs the image and attests the SBOM, keyless. |
 | **Deploy** | A kind cluster is created inside the release job. Signatures are verified, the job logs in to Vault with its OIDC token, and the manifest is applied. |
 | **Enforce** | Gatekeeper denies root containers, missing limits, and images that are untrusted or not pinned by digest. |
@@ -82,7 +82,7 @@ flowchart TD
 
     subgraph Release[Release workflow]
         direction TB
-        Scan[Same security scan] --> BP[Build and push image]
+        Scan[Same security scan] --> BP[Build and push by digest]
         BP --> TDG[Trivy digest scan]
         TDG --> SBOM[Syft SBOM]
         SBOM --> CS[Cosign sign and attest]
@@ -99,7 +99,7 @@ flowchart TD
         Verify --> Vault --> GK --> Apply
     end
 
-    Apply --> GHR([GitHub release with SBOM])
+    Apply --> Promote[Tag the image] --> GHR([GitHub release with SBOM])
 
     classDef cTrigger fill:#e5e7eb,stroke:#6b7280,color:#111
     classDef cScan fill:#dbeafe,stroke:#2563eb,color:#111
@@ -110,7 +110,7 @@ flowchart TD
     class GL,SG,TI,Scan,TDG cScan
     class BP,SBOM cBuild
     class CS,Verify cSign
-    class AT,Vault,GK,Apply,GHR cShip
+    class AT,Vault,GK,Apply,Promote,GHR cShip
 ```
 
 Colors: grey is a trigger, blue is a scan, yellow is a build step, purple is signing and verification, green is a deploy or admission step.
@@ -146,12 +146,23 @@ Colors: grey is a trigger, blue is a scan, yellow is a build step, purple is sig
 
 `release.yml` runs the same scan, builds and pushes the image, scans the pushed digest, then creates the SBOM, signature and attestation. The deploy job works on a kind cluster created in the job:
 
-1. **Verify.** The signature and SBOM attestation must come from `image-sign.yml` in this repository, called by this repository.
+1. **Verify.** The signature and SBOM attestation must come from `image-sign.yml` in this repository, at a `v*` tag, called by this repository. A signature made from a branch is rejected.
 2. **Vault.** A dev-mode Vault is configured with `vault/config/jwt-auth-config.sh`, and its root token is revoked. The job logs in with its own OIDC token and reads `secret/ci/demo`. Reads elsewhere are denied. A role bound to `main` instead of the job's environment rejects the same token ([ADR-003](docs/architecture/ADR-003-vault-auth-method.md)).
 3. **Admit.** The admission tests above run against the real digest.
 4. **Deploy.** The manifest is applied, the rollout completes, and `/healthz`, `/readyz` and `/api/v1/info` answer through the Service.
 
-The GitHub release is created, with the SBOM attached, only when every stage is green.
+The image gets its tags (`vX.Y.Z`, plus `latest` for a stable version) and the GitHub release is created, with the SBOM attached, only when every stage is green.
+
+## Who can release
+
+| Guard | Rule |
+| --- | --- |
+| Tag ruleset | Only repository admins can create a `v*` tag. Nobody can move or delete one. |
+| `kind-ci` environment | Only `v*` tags can deploy to it, so only a release can get the identity Vault trusts. |
+| Signer identity | Verification accepts `image-sign.yml` at a `v*` tag only. |
+| Image tags | The image is untagged until scan, signing and deploy pass. A pre-release never moves `latest`. |
+
+The first two are GitHub settings, not files in this repository. A fork has to set them again.
 
 ## Design decisions
 
@@ -183,11 +194,11 @@ jobs:
       security-events: write
 ```
 
-Keyless certificates name the workflow that signed, which is `image-sign.yml` in this repository, not the caller. Anyone can call a public reusable workflow, so a verifier must check the caller too:
+Keyless certificates name the workflow that signed, which is `image-sign.yml` in this repository, not the caller. Anyone can call a public reusable workflow, so a verifier must check the caller too. The certificate also names the ref `image-sign.yml` was called at: pin it to a `v*` tag, or pass your own `certificate-identity-regexp`.
 
 ```bash
 cosign verify \
-  --certificate-identity-regexp '^https://github\.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/\.github/workflows/image-sign\.yml@' \
+  --certificate-identity-regexp '^https://github\.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/\.github/workflows/image-sign\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-github-workflow-repository <caller-owner>/<caller-repo> \
   <image>@sha256:<digest>
