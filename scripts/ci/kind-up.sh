@@ -135,11 +135,11 @@ install_policy_controller() {
 }
 
 apply_signature_policy() {
-  log "Requiring release signatures in namespace ${APP_NAMESPACE}"
+  log "Requiring release signatures and build provenance in namespace ${APP_NAMESPACE}"
   kubectl label namespace "$APP_NAMESPACE" policy.sigstore.dev/include=true --overwrite
   # The policy goes through policy-controller's own webhook. Its pod can be Ready
   # before the Service accepts connections, so retry until the call gets through.
-  if ! wait_for "policy-controller to accept the policy" 120 kubectl apply -f "$SIGNATURE_POLICY_DIR/"; then
+  if ! wait_for "policy-controller to accept the policies" 120 kubectl apply -f "$SIGNATURE_POLICY_DIR/"; then
     kubectl apply -f "$SIGNATURE_POLICY_DIR/" # once more, to show the error
   fi
 }
@@ -175,16 +175,17 @@ all_constraints_deny() {
 }
 
 # The real Deployment with an image nobody signed. It satisfies Gatekeeper, so
-# only the signature rule can refuse it (a bare test pod would be refused by
-# Gatekeeper first). Until the rule is loaded, the refusal does not name it.
-signature_policy_denies() {
+# only the signature rules can refuse it (a bare test pod would be refused by
+# Gatekeeper first). Until a rule is loaded, the refusal does not name it.
+signature_policies_deny() {
   local out
   if out=$(kubectl set image --local -f "${MANIFEST:-k8s/deployment.yml}" \
     "app=ghcr.io/ignatius-kevin-wijaya/never-signed@sha256:$(printf '0%.0s' $(seq 64))" -o yaml |
     kubectl apply --dry-run=server -n "$APP_NAMESPACE" -f - 2>&1); then
     return 1
   fi
-  grep -q 'require-release-signature' <<<"$out"
+  grep -q 'require-release-signature' <<<"$out" &&
+    grep -q 'require-build-provenance' <<<"$out"
 }
 
 create_namespaces() {
@@ -202,8 +203,8 @@ wait_for_enforcement() {
   wait_for "all constraints to enforce" 180 all_constraints_deny
   kubectl get constraints
 
-  log "Waiting until the signature policy denies an unsigned image"
-  wait_for "the signature policy to enforce" 180 signature_policy_denies
+  log "Waiting until both signature policies deny an unsigned image"
+  wait_for "the signature policies to enforce" 180 signature_policies_deny
   kubectl get clusterimagepolicies
 }
 
@@ -216,4 +217,4 @@ install_policy_controller
 create_namespaces
 apply_signature_policy
 wait_for_enforcement
-log "Cluster ${CLUSTER_NAME} is ready: Gatekeeper constraints and the release signature policy are enforced"
+log "Cluster ${CLUSTER_NAME} is ready: Gatekeeper constraints, release signature and build provenance are enforced"

@@ -1,0 +1,46 @@
+# Admission rule for Sigstore policy-controller (ADR-008).
+#
+# An image under ghcr.io/ignatius-kevin-wijaya/ must carry SLSA provenance that
+#   - was signed by this repository's image-build.yml, called at a v* tag, and
+#   - names this repository as the source it was built from.
+#
+# An image must satisfy every policy that matches it, so this applies together
+# with require-release-signature.
+#
+# The second check is the reason this rule exists. image-build.yml is public, so
+# any repository can call it and get a genuine signature from it. Only the
+# provenance says which repository asked.
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata:
+  name: require-build-provenance
+spec:
+  mode: enforce
+  images:
+    - glob: "ghcr.io/ignatius-kevin-wijaya/**"
+  authorities:
+    - name: build-workflow
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subjectRegExp: '^https://github\.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/\.github/workflows/image-build\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+      ctlog:
+        url: https://rekor.sigstore.dev
+      signatureFormat: bundle
+      attestations:
+        - name: built-from-this-repository
+          predicateType: https://slsa.dev/provenance/v1
+          policy:
+            type: rego
+            data: |
+              package sigstore
+
+              # Deny unless proven: a missing field leaves the default in place.
+              default isCompliant = false
+
+              isCompliant {
+                workflow := input.predicate.buildDefinition.externalParameters.workflow
+                workflow.repository == "https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline"
+                startswith(workflow.ref, "refs/tags/v")
+              }
