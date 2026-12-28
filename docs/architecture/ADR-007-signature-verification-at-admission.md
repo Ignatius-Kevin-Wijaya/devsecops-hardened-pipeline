@@ -43,6 +43,7 @@ guarantee about who signed which digest.
 - **Negative:** The rule checks who signed, not which repository asked for the
   signature. `image-sign.yml` is public, so another repository could call it at a
   `v*` tag. It still cannot push to this registry path without credentials for
-  it. Signed provenance that names the calling repository closes this.
+  it. Signed provenance that names the calling repository closes this:
+  [ADR-008](ADR-008-build-provenance.md) adds it.
 - **Negative:** Fail-closed webhooks can block a real cluster during an outage of
   the webhook. Run at least two replicas and keep the system namespaces out.

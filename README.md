@@ -1,8 +1,8 @@
 <h1 align="center">DevSecOps Hardened Pipeline</h1>
 
 <p align="center">
-  Reusable GitHub Actions workflows that scan, sign, attest and deploy a small Flask service.<br>
-  Every release runs the whole chain on a kind cluster, with Gatekeeper enforcing admission policy.
+  Reusable GitHub Actions workflows that scan, build, sign, attest and deploy a small Flask service.<br>
+  Every release runs the whole chain on a kind cluster that refuses images it cannot trace back to this repository.
 </p>
 
 <p align="center">
@@ -25,24 +25,24 @@
 
 | Stage | What happens |
 | --- | --- |
-| **Scan** | Gitleaks, Semgrep and Trivy check every push and pull request. |
-| **Build** | The image is pushed to GHCR by digest, with no tag, and scanned again. It is tagged only after every check passes. |
+| **Scan** | Gitleaks, Semgrep and Trivy check every push and pull request. Each gate first proves it can fail. |
+| **Build** | A reusable workflow pushes the image by digest, with no tag, and signs SLSA provenance for it. The image is scanned again and tagged only after every check passes. |
 | **Prove** | Syft writes a CycloneDX SBOM. Cosign signs the image and attests the SBOM, keyless. |
-| **Deploy** | A kind cluster is created inside the release job. Signatures are verified, the job logs in to Vault with its OIDC token, and the manifest is applied. |
-| **Enforce** | Gatekeeper denies root containers, missing limits, and images that are untrusted or not pinned by digest. policy-controller denies images without a release signature. Both fail closed. |
-| **Reuse** | `security-scan.yml` and `image-sign.yml` can be called from other repositories. |
+| **Deploy** | A kind cluster is created inside the release job. Signatures and provenance are verified, the job logs in to Vault with its OIDC token, and the manifest is applied. |
+| **Enforce** | Gatekeeper denies root containers, missing limits, and images that are untrusted or not pinned by digest. policy-controller denies images without a release signature or without provenance from this repository. Both fail closed. |
+| **Reuse** | `security-scan.yml`, `image-build.yml` and `image-sign.yml` can be called from other repositories. |
 
 The trade-off behind each control is written down in an [ADR](#design-decisions).
 
 ## Release evidence
 
-**[v0.2.0](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/releases/tag/v0.2.0)** passed all 10 jobs of its [release run](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/actions/runs/52142264877):
+**[v0.3.0](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/releases/tag/v0.3.0)** passed all 10 jobs of its [release run](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/actions/runs/52381605374):
 
 | Artifact | Where |
 | --- | --- |
-| Signed image | [`ghcr.io/ignatius-kevin-wijaya/devsecops-demo@sha256:c85be15b4389f432cfbaf17d2e60923dc7a7cf6a6f448b45bc7d4724e8f802ff`](https://github.com/users/Ignatius-Kevin-Wijaya/packages/container/package/devsecops-demo) |
-| CycloneDX SBOM | [sbom-v0.2.0.cyclonedx.json](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/releases/download/v0.2.0/sbom-v0.2.0.cyclonedx.json), also attested to the image |
-| Deploy on kind | [Deploy job log](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/actions/runs/52142264877/job/161234787657): signature and attestation verified, Vault OIDC login, 6 of 6 admission tests, rollout, smoke test |
+| Signed image | [`ghcr.io/ignatius-kevin-wijaya/devsecops-demo@sha256:acc6fda496d61dd16095d6a7c8828a5583a6976db9423bcdf1402b0a70e78b3c`](https://github.com/users/Ignatius-Kevin-Wijaya/packages/container/package/devsecops-demo) |
+| CycloneDX SBOM | [sbom-v0.3.0.cyclonedx.json](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/releases/download/v0.3.0/sbom-v0.3.0.cyclonedx.json), also attested to the image |
+| Deploy on kind | [Deploy job log](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/actions/runs/52381605374/job/162024956862): signature and attestation verified, Vault OIDC login, admission and signature tests, rollout, smoke test |
 
 <details>
 <summary><b>Release history</b></summary>
@@ -51,6 +51,7 @@ The trade-off behind each control is written down in an [ADR](#design-decisions)
 
 | Version | Result | Note |
 | --- | --- | --- |
+| [v0.3.0](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/releases/tag/v0.3.0) | All 10 jobs green | [Signatures checked in the cluster](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/pull/9), and both admission webhooks fail closed |
 | [v0.2.0](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/releases/tag/v0.2.0) | All 10 jobs green | [Release path locked](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/pull/8): signer pinned to `v*` tags, image tagged only after every check |
 | [v0.1.1](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/releases/tag/v0.1.1) | All 9 jobs green | Release after the [CI hardening](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/pull/6): pinned action SHAs, checksum-verified tool downloads, SBOM attestation check, stricter digest rule |
 | [v0.1.1-rc.1](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/releases/tag/v0.1.1-rc.1) | All 9 jobs green | First run of the release path after the hardening ([run](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/actions/runs/50729570868)) |
@@ -83,7 +84,7 @@ flowchart TD
 
     subgraph Release[Release workflow]
         direction TB
-        Scan[Same security scan] --> BP[Build and push by digest]
+        Scan[Same security scan] --> BP[Build, push by digest, attest provenance]
         BP --> TDG[Trivy digest scan]
         TDG --> SBOM[Syft SBOM]
         SBOM --> CS[Cosign sign and attest]
@@ -93,7 +94,7 @@ flowchart TD
 
     subgraph Deploy[Deploy job: kind cluster created in the job]
         direction TB
-        Verify[Verify signature and SBOM attestation]
+        Verify[Verify signature, SBOM and provenance]
         Vault[Vault login with the job's OIDC token]
         GK[Gatekeeper: admission tests]
         Apply[Apply digest-pinned manifest and smoke test]
@@ -125,15 +126,29 @@ Colors: grey is a trigger, blue is a scan, yellow is a build step, purple is sig
 | **Trivy** | Container image and Kubernetes manifests | Vulnerable packages and insecure deployment configuration | CI and release (pushed digest) |
 | **Syft** | Released container image | Missing software inventory and weak incident response visibility | Release |
 | **Cosign** | Pushed image and SBOM attestation | Registry tampering and unsigned deployment artifacts | Release, verified before deploy |
+| **SLSA provenance** | Where an image was built from | Images built elsewhere, by another repository or from a branch | Release, checked before deploy and at admission |
 | **Vault JWT auth** | Deployment-time secret access | Static CI secrets and long-lived tokens | Release deploy job |
 | **Gatekeeper** | Cluster admission layer | Root containers, missing limits, untrusted or tag-only images | kind cluster in CI and in the release deploy |
-| **policy-controller** | Cluster admission layer | Unsigned images, and images signed from a branch | kind cluster in CI and in the release deploy |
+| **policy-controller** | Cluster admission layer | Images without a release signature or without provenance from this repository | kind cluster in CI and in the release deploy |
 
 ## What each run proves
 
 ### On every push and pull request
 
-`ci.yml` runs the security scan, ShellCheck and the admission tests. `scripts/ci/kind-up.sh` creates a kind cluster with Gatekeeper (three constraints set to `deny`) and Sigstore policy-controller, and waits until each one denies requests. The test scripts then send the real Deployment to the API server as server-side dry runs, changing one thing per case.
+`ci.yml` runs the security scan, ShellCheck and the admission tests.
+
+Each scan job first plants what it must catch, and fails if the scanner stays quiet:
+
+| Gate | Planted | Must be reported |
+| --- | --- | --- |
+| Gitleaks | GitHub token, Azure key | both |
+| Semgrep | vulnerable code, private key | both |
+| Trivy image | `PyYAML 5.3` | CVE-2020-14343 |
+| Trivy config | privileged pod | KSV-0017 |
+
+The secrets are generated during the run and never committed.
+
+`scripts/ci/kind-up.sh` creates a kind cluster with Gatekeeper (three constraints set to `deny`) and Sigstore policy-controller, and waits until each one denies requests. The test scripts then send the real Deployment to the API server as server-side dry runs, changing one thing per case.
 
 `admission-tests.sh` (Gatekeeper):
 
@@ -146,23 +161,26 @@ Colors: grey is a trigger, blue is a scan, yellow is a build step, purple is sig
 | `runAsNonRoot` removed | denied by `require-runasnonroot` |
 | Resource limits removed | denied by `require-resource-limits` |
 
-`signature-tests.sh` (policy-controller, [ADR-007](docs/architecture/ADR-007-signature-verification-at-admission.md)), with real images in GHCR:
+`signature-tests.sh` (policy-controller, [ADR-007](docs/architecture/ADR-007-signature-verification-at-admission.md) and [ADR-008](docs/architecture/ADR-008-build-provenance.md)), with real images in GHCR:
 
 | Case | Expected |
 | --- | --- |
-| Release signed at a `v*` tag | admitted |
+| Release built and signed at a `v*` tag | admitted |
 | Unsigned image (`v0.1.0-rc.1`, stopped by the Trivy gate) | denied |
 | Image [signed from a branch on purpose](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/actions/runs/52143041100) | denied |
+| Signed image without provenance (`v0.3.0`) | denied |
+| Image [built from a branch on purpose](https://github.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/actions/runs/52384267508) | denied |
+| Rule changed to expect another repository | the real release is denied |
 
 `failclosed-tests.sh` stops each webhook in turn and expects the request to be refused.
 
 ### On a `v*` tag
 
-`release.yml` runs the same scan, builds and pushes the image, scans the pushed digest, then creates the SBOM, signature and attestation. The deploy job works on a kind cluster created in the job:
+`release.yml` runs the same scan, builds the image with provenance, scans the pushed digest, then creates the SBOM, signature and attestation. The deploy job works on a kind cluster created in the job:
 
-1. **Verify.** The signature and SBOM attestation must come from `image-sign.yml` in this repository, at a `v*` tag, called by this repository. A signature made from a branch is rejected.
+1. **Verify.** The signature and SBOM attestation must come from `image-sign.yml` in this repository, at a `v*` tag, called by this repository. A signature made from a branch is rejected. The provenance must come from `image-build.yml` and name this repository, this tag and this commit.
 2. **Vault.** A dev-mode Vault is configured with `vault/config/jwt-auth-config.sh`, and its root token is revoked. The job logs in with its own OIDC token and reads `secret/ci/demo`. Reads elsewhere are denied. A role bound to `main` instead of the job's environment rejects the same token ([ADR-003](docs/architecture/ADR-003-vault-auth-method.md)).
-3. **Admit.** The Gatekeeper and signature tests above run against the real digest, and the cluster verifies the signature again when the manifest is applied.
+3. **Admit.** The Gatekeeper and signature tests above run against the real digest, and the cluster verifies the signature and provenance again when the manifest is applied.
 4. **Deploy.** The manifest is applied, the rollout completes, and `/healthz`, `/readyz` and `/api/v1/info` answer through the Service.
 
 The image gets its tags (`vX.Y.Z`, plus `latest` for a stable version) and the GitHub release is created, with the SBOM attached, only when every stage is green.
@@ -187,6 +205,7 @@ The first two are GitHub settings, not files in this repository. A fork has to s
 | How does CI reach Vault? | JWT/OIDC login, not a static token | [ADR-003](docs/architecture/ADR-003-vault-auth-method.md) |
 | What does Gatekeeper check? | Admission guardrails, not signatures | [ADR-004](docs/architecture/ADR-004-opa-policy-scope.md) |
 | Who checks signatures in the cluster? | Sigstore policy-controller | [ADR-007](docs/architecture/ADR-007-signature-verification-at-admission.md) |
+| How do we know where an image came from? | SLSA provenance from a reusable build workflow | [ADR-008](docs/architecture/ADR-008-build-provenance.md) |
 | Which SBOM format? | CycloneDX | [ADR-005](docs/architecture/ADR-005-sbom-format-selection.md) |
 | What is not solved? | Threats and the limits of each control | [Threat model](docs/threat-model.md) |
 
@@ -219,19 +238,42 @@ cosign verify \
   <image>@sha256:<digest>
 ```
 
+`image-build.yml` builds, pushes by digest and attests provenance. Pin it to a `v*` tag:
+
+```yaml
+jobs:
+  build:
+    uses: Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/.github/workflows/image-build.yml@<tag>
+    with:
+      image: ghcr.io/my-org/my-app
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+```
+
+To check where an image was built from:
+
+```bash
+gh attestation verify oci://<image>@sha256:<digest> \
+  --repo <caller-owner>/<caller-repo> \
+  --signer-workflow Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/.github/workflows/image-build.yml
+```
+
 `deploy.yml` is specific to this repository and is not meant to be called from elsewhere.
 
 ## Repository layout
 
 ```text
 .
-├── .github/workflows     ci, release, and the reusable scan, sign and deploy workflows
+├── .github/workflows     ci, release, and the reusable scan, build, sign and deploy workflows
 ├── docs/architecture     ADRs
 ├── docs/threat-model.md
 ├── k8s                   Deployment, Service, NetworkPolicy
 ├── policies/gatekeeper   ConstraintTemplates and constraints
 ├── policies/semgrep      custom taint rule
-├── policies/sigstore     signature rule checked at admission
+├── policies/sigstore     signature and provenance rules checked at admission
 ├── scripts/ci            kind + Gatekeeper setup, admission tests
 ├── scripts/query-sbom.py
 ├── src                   Flask service
