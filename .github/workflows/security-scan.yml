@@ -102,6 +102,28 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C /usr/local/bin gitleaks
           gitleaks version
 
+      # A gate that cannot fail protects nothing, so plant what it must catch.
+      # The fake secrets are generated at run time and never committed.
+      - name: Self-test — Gitleaks blocks planted secrets
+        if: github.repository == inputs.policy-repository && inputs.policy-ref == ''
+        run: |
+          bad="$RUNNER_TEMP/gate-test-secrets"
+          mkdir -p "$bad"
+          {
+            printf 'token = "ghp_%s"\n' "$(openssl rand -hex 18)"
+            printf 'DefaultEndpointsProtocol=https;AccountName=gatetest;AccountKey=%s==\n' \
+              "$(openssl rand -base64 66 | tr -d '\n' | cut -c1-86)"
+          } > "$bad/config.txt"
+          code=0
+          gitleaks detect --no-git --source "$bad" --config .devsecops-policy/.gitleaks.toml --redact \
+            --report-format json --report-path "$RUNNER_TEMP/gate-test.json" --exit-code 1 || code=$?
+          test "$code" -eq 1
+          for rule in github-pat azure-storage-connection-string; do
+            jq -e --arg rule "$rule" 'any(.[]; .RuleID == $rule)' "$RUNNER_TEMP/gate-test.json" > /dev/null ||
+              { echo "::error::Gitleaks did not report $rule"; exit 1; }
+          done
+          echo "Gate blocks: both planted secrets were reported"
+
       - name: Run Gitleaks — full history scan
         run: |
           gitleaks detect \
@@ -167,6 +189,25 @@ jobs:
             --config .devsecops-policy/policies/semgrep/command-injection.yml \
             --error \
             tests/semgrep/safe_app.py
+
+      # The two blocking scans must exit 1 on input that should be blocked.
+      - name: Self-test — Semgrep blocks vulnerable code and secrets
+        if: github.repository == inputs.policy-repository && inputs.policy-ref == ''
+        run: |
+          code=0
+          semgrep scan --config .devsecops-policy/policies/semgrep/ --error \
+            tests/semgrep/vulnerable_app.py || code=$?
+          test "$code" -eq 1
+
+          # A private key, because the p/secrets rules served to this Semgrep
+          # version have none for GitHub tokens. Gitleaks covers those.
+          bad="$RUNNER_TEMP/gate-test-code"
+          mkdir -p "$bad"
+          openssl genrsa 2048 > "$bad/key.pem" 2> /dev/null
+          code=0
+          semgrep scan --config p/secrets --error "$bad" || code=$?
+          test "$code" -eq 1
+          echo "Gate blocks: the vulnerable fixture and the planted key failed the scan"
 
       - name: Run Semgrep — blocking rules (secrets)
         run: |
@@ -246,6 +287,25 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/trivy" "$HOME/.local/bin/trivy"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/trivy" --version
+
+      # An image holding only the metadata of a package with a known, fixed,
+      # CRITICAL vulnerability. The gate's own flags must fail it.
+      - name: Self-test — Trivy blocks a vulnerable image
+        if: github.repository == inputs.policy-repository && inputs.policy-ref == ''
+        run: |
+          bad="$RUNNER_TEMP/gate-test-image"
+          mkdir -p "$bad"
+          printf 'Metadata-Version: 2.1\nName: PyYAML\nVersion: 5.3\n' > "$bad/METADATA"
+          printf 'FROM scratch\nCOPY METADATA /usr/lib/python3/site-packages/PyYAML-5.3.dist-info/METADATA\n' \
+            > "$bad/Dockerfile"
+          docker build -q -t gate-test:vulnerable "$bad"
+          code=0
+          trivy image --scanners vuln --skip-version-check --ignore-unfixed --severity CRITICAL \
+            --ignorefile "$TRIVYIGNORE" --exit-code 1 gate-test:vulnerable > "$bad/result.txt" || code=$?
+          cat "$bad/result.txt"
+          test "$code" -eq 1
+          grep -q 'CVE-2020-14343' "$bad/result.txt"
+          echo "Gate blocks: the vulnerable image failed the scan"
 
       - name: Trivy image scan — CRITICAL summary
         if: always()
@@ -340,6 +400,31 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/trivy" "$HOME/.local/bin/trivy"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/trivy" --version
+
+      - name: Self-test — Trivy blocks a privileged pod
+        if: github.repository == inputs.policy-repository && inputs.policy-ref == ''
+        run: |
+          bad="$RUNNER_TEMP/gate-test-iac"
+          mkdir -p "$bad"
+          cat > "$bad/pod.yaml" <<'EOF'
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: gate-test
+          spec:
+            containers:
+              - name: app
+                image: nginx
+                securityContext:
+                  privileged: true
+          EOF
+          code=0
+          trivy config --skip-version-check --severity CRITICAL,HIGH --ignorefile "$TRIVYIGNORE" \
+            --exit-code 1 "$bad/pod.yaml" > "$bad/result.txt" || code=$?
+          cat "$bad/result.txt"
+          test "$code" -eq 1
+          grep -qE 'KSV-?0?017' "$bad/result.txt"
+          echo "Gate blocks: the privileged pod failed the scan"
 
       - name: Trivy IaC scan — Kubernetes manifests summary
         if: always()
