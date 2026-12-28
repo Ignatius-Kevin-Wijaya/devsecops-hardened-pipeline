@@ -1,8 +1,8 @@
 name: Release
 
 # Runs on a v* tag:
-#   scan -> build and push by digest (no tag) -> Trivy digest scan
-#        -> SBOM, sign, attest
+#   scan -> build and push by digest (no tag), attest SLSA provenance
+#        -> Trivy digest scan -> SBOM, sign, attest
 #        -> deploy to kind (verify, Vault, admission tests, smoke test)
 #        -> tag the image (vX.Y.Z, plus latest for a stable version)
 #        -> GitHub release with the SBOM attached
@@ -26,52 +26,17 @@ jobs:
       contents: read
       security-events: write
 
+  # Builds, pushes by digest and signs SLSA provenance inside a reusable workflow.
   build-push:
-    runs-on: ubuntu-latest
     needs: security-scan
+    uses: ./.github/workflows/image-build.yml
+    with:
+      image: ghcr.io/ignatius-kevin-wijaya/devsecops-demo
     permissions:
       contents: read
       packages: write
-    outputs:
-      image-ref: ${{ steps.export-image-ref.outputs.image-ref }}
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Extract Docker metadata (labels only; tags come last, in promote)
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ghcr.io/ignatius-kevin-wijaya/devsecops-demo
-
-      # push-by-digest needs a BuildKit builder, not the default docker driver.
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to GHCR
-        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # No tag yet: nobody can pull this image by name until every gate passes.
-      - name: Build and push image by digest
-        id: push
-        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
-        with:
-          context: .
-          outputs: type=image,name=ghcr.io/ignatius-kevin-wijaya/devsecops-demo,push-by-digest=true,name-canonical=true,push=true
-          labels: ${{ steps.meta.outputs.labels }}
-
-      - name: Export digest image ref
-        id: export-image-ref
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          echo "image-ref=ghcr.io/ignatius-kevin-wijaya/devsecops-demo@${DIGEST}" >> "$GITHUB_OUTPUT"
+      id-token: write
+      attestations: write
 
   trivy-release-image:
     runs-on: ubuntu-latest
@@ -136,6 +101,7 @@ jobs:
       contents: read
       packages: read
       id-token: write
+      attestations: read
 
   # Runs only after scan, signing and deploy succeeded. Adding a tag does not
   # change the digest, so the signature and attestation stay valid.
@@ -210,7 +176,7 @@ jobs:
 
           identity='^https://github\.com/Ignatius-Kevin-Wijaya/devsecops-hardened-pipeline/\.github/workflows/image-sign\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
           cat > notes.md <<EOF
-          Signed image, SBOM attested, deployed to kind behind Gatekeeper by [this release run](${RUN_URL}):
+          Signed image, SBOM and SLSA provenance attested, deployed to kind behind admission control by [this release run](${RUN_URL}):
 
           \`\`\`
           ${IMAGE_REF}
@@ -220,6 +186,12 @@ jobs:
 
           \`\`\`
           cosign verify --certificate-identity-regexp '${identity}' --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-repository ${GITHUB_REPOSITORY} ${IMAGE_REF}
+          \`\`\`
+
+          To verify where it was built from:
+
+          \`\`\`
+          gh attestation verify oci://${IMAGE_REF} --repo ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/image-build.yml --source-ref refs/tags/${TAG}
           \`\`\`
           EOF
 

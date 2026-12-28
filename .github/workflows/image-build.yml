@@ -1,0 +1,103 @@
+name: Image Build
+
+# Reusable. Builds the image, pushes it by digest with no tag, and signs SLSA
+# build provenance for it. Called from this repository by release.yml, and from
+# other repositories pinned to a v* tag.
+#
+# The build and the provenance live in this reusable workflow, not in the caller,
+# which is GitHub's route to SLSA v1 Build Level 3 (ADR-008). The provenance
+# records both:
+#   - the builder:            this file (certificate identity and builder.id)
+#   - the source repository:  the caller (externalParameters.workflow.repository)
+# A verifier must check both, because anyone can call a public reusable workflow.
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: "Full image name without tag or digest (ghcr.io/owner/app)"
+        required: true
+        type: string
+      registry:
+        description: "Container registry hostname"
+        required: false
+        default: "ghcr.io"
+        type: string
+      dockerfile:
+        description: "Dockerfile to build"
+        required: false
+        default: "Dockerfile"
+        type: string
+      build-context:
+        description: "Docker build context"
+        required: false
+        default: "."
+        type: string
+    outputs:
+      image-ref:
+        description: "Pushed image reference including digest"
+        value: ${{ jobs.build.outputs.image-ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image-ref: ${{ steps.export-image-ref.outputs.image-ref }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Extract Docker metadata (labels only; tags are added after the gates)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ inputs.image }}
+
+      # push-by-digest needs a BuildKit builder, not the default docker driver.
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to the registry
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # No tag yet: nobody can pull this image by name until every gate passes.
+      - name: Build and push image by digest
+        id: push
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
+        with:
+          context: ${{ inputs.build-context }}
+          file: ${{ inputs.dockerfile }}
+          outputs: type=image,name=${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # Signed with this job's OIDC token, so the signer is this workflow file.
+      - name: Attest SLSA build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ inputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          # Storage records exist only for organisation-owned repositories.
+          create-storage-record: false
+
+      - name: Export digest image ref
+        id: export-image-ref
+        env:
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          echo "image-ref=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"

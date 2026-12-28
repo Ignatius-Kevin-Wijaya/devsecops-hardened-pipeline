@@ -2,7 +2,7 @@ name: Deploy
 
 # Called by release.yml. Deploys a signed, digest-pinned image to a throwaway
 # kind cluster created inside this job (ADR-006):
-#   1. verify the Cosign signature and SBOM attestation
+#   1. verify the Cosign signature, SBOM attestation and SLSA provenance
 #   2. log in to an in-job Vault with the job's GitHub OIDC token (ADR-003)
 #   3. create kind with Gatekeeper (ADR-004) and the signature policy (ADR-007)
 #   4. run the admission tests, then apply the real manifest and smoke-test it
@@ -38,6 +38,7 @@ jobs:
       contents: read
       packages: read
       id-token: write
+      attestations: read
     env:
       IMAGE_REF: ${{ inputs.image-ref }}
       MANIFEST_PATH: ${{ inputs.manifest-path }}
@@ -84,6 +85,19 @@ jobs:
           echo "Signature verified"
           cosign verify-attestation --type cyclonedx "${verify_flags[@]}" "$IMAGE_REF" > /dev/null
           echo "CycloneDX SBOM attestation verified"
+
+      # Built by image-build.yml, from this repository, at this tag and commit.
+      - name: Verify the SLSA build provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "oci://$IMAGE_REF" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/image-build.yml" \
+            --source-ref "$GITHUB_REF" \
+            --source-digest "$GITHUB_SHA" \
+            --deny-self-hosted-runners > /dev/null
+          echo "SLSA provenance verified: built from $GITHUB_REPOSITORY at $GITHUB_REF ($GITHUB_SHA)"
 
       # ---- 2. Secrets: Vault JWT/OIDC -------------------------------------
 
