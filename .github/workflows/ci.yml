@@ -53,16 +53,17 @@ jobs:
           placeholder_digest="sha256:$(printf '0%.0s' $(seq 64))"
           bash scripts/ci/admission-tests.sh "ghcr.io/ignatius-kevin-wijaya/devsecops-demo@${placeholder_digest}"
 
-      # Signatures cannot be faked, so these use real images. This is v0.2.0.
+      # Signatures cannot be faked, so these use real images. This is v0.4.0-rc.1,
+      # a release with provenance.
       - name: Signature admission tests
         run: bash scripts/ci/signature-tests.sh "$SIGNED_RELEASE"
         env:
-          SIGNED_RELEASE: ghcr.io/ignatius-kevin-wijaya/devsecops-demo@sha256:c85be15b4389f432cfbaf17d2e60923dc7a7cf6a6f448b45bc7d4724e8f802ff
+          SIGNED_RELEASE: ghcr.io/ignatius-kevin-wijaya/devsecops-demo@sha256:cbd1d4331096411571e4c97f7e65f29eb9be438f5aca16aa4859a6fbf69a5130
 
       - name: Fail-closed tests (a stopped webhook must block)
         run: bash scripts/ci/failclosed-tests.sh "$SIGNED_RELEASE"
         env:
-          SIGNED_RELEASE: ghcr.io/ignatius-kevin-wijaya/devsecops-demo@sha256:c85be15b4389f432cfbaf17d2e60923dc7a7cf6a6f448b45bc7d4724e8f802ff
+          SIGNED_RELEASE: ghcr.io/ignatius-kevin-wijaya/devsecops-demo@sha256:cbd1d4331096411571e4c97f7e65f29eb9be438f5aca16aa4859a6fbf69a5130
 
       - name: Diagnostics on failure
         if: failure()
